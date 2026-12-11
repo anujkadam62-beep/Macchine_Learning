@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive Anomaly Detection System — Isolation Forest</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <script src="{{ url_for('static', filename='js/script.js') }}" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="container">
+      <h1>Interactive Anomaly Detection System</h1>
+      <p class="subtitle">
+        Upload a CSV dataset or load an example dataset, configure <strong>Isolation Forest</strong> parameters,
+        and explore detected outliers dynamically with interactive Plotly visualizations.
+      </p>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Status Alerts & Loading Indicator -->
+    <div id="status-banner" class="alert hidden" role="alert"></div>
+    <div id="loading-indicator" class="loading-bar hidden" aria-live="polite">
+      <span class="spinner"></span>
+      <span id="loading-text">Running Isolation Forest...</span>
+    </div>
+
+    <!-- Step 1: Dataset Selection & Upload -->
+    <section class="card">
+      <div class="card-header">
+        <h2>1. Load Dataset</h2>
+        <span class="badge">CSV up to 10 MB</span>
+      </div>
+      <div class="dataset-loader-grid">
+        <div class="upload-box">
+          <label for="csv-file-input" class="field-label">Upload Custom CSV Dataset</label>
+          <div class="upload-row">
+            <input type="file" id="csv-file-input" accept=".csv,text/csv" />
+            <button type="button" id="upload-btn" class="btn btn-primary">Upload CSV</button>
+          </div>
+          <p class="help-text">
+            Non-numerical columns are automatically excluded from training while preserving row identifiers.
+            Missing numerical values are imputed using column medians.
+          </p>
+        </div>
+
+        <div class="examples-box">
+          <span class="field-label">Or Load an Example Dataset</span>
+          <div class="example-buttons">
+            <button type="button" id="load-synthetic-btn" class="btn btn-secondary">
+              Synthetic Anomalies (300 rows)
+            </button>
+            <button type="button" id="load-real-btn" class="btn btn-secondary">
+              Real-World UCI Wine Quality (1,599 rows)
+            </button>
+          </div>
+          <p id="dataset-source-note" class="help-text">
+            Select a built-in dataset to test Isolation Forest immediately without manual uploads.
+          </p>
+        </div>
+      </div>
+
+      <!-- Dataset Metadata & Preview -->
+      <div id="dataset-info-section" class="hidden">
+        <div class="meta-pills" id="dataset-meta-pills"></div>
+        <details class="preview-details" open>
+          <summary>Dataset Preview (First 10 Rows)</summary>
+          <div class="table-scroll">
+            <table id="preview-table" class="data-table"></table>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Step 2: Features & Model Parameters -->
+    <section id="controls-section" class="card disabled-section">
+      <div class="card-header">
+        <h2>2. Configure Features &amp; Isolation Forest Parameters</h2>
+        <span class="badge">Fixed Seed: 42</span>
+      </div>
+
+      <div class="controls-grid">
+        <!-- Feature Selection -->
+        <div class="control-block">
+          <div class="feature-header">
+            <span class="field-label">Numerical Features for Training</span>
+            <div class="mini-actions">
+              <button type="button" id="select-all-features" class="btn-link">Select All</button>
+              <button type="button" id="clear-all-features" class="btn-link">Clear</button>
+            </div>
+          </div>
+          <div id="feature-checkboxes" class="feature-list"></div>
+
+          <div class="axes-grid">
+            <div>
+              <label for="x-axis-select" class="field-label">Scatter X-Axis</label>
+              <select id="x-axis-select" class="select-input"></select>
+            </div>
+            <div>
+              <label for="y-axis-select" class="field-label">Scatter Y-Axis</label>
+              <select id="y-axis-select" class="select-input"></select>
+            </div>
+          </div>
+          <p class="help-text">Changing X/Y axes updates the scatter plot instantly without retraining.</p>
+        </div>
+
+        <!-- Hyperparameters -->
+        <div class="control-block">
+          <div class="slider-group">
+            <div class="slider-label-row">
+              <label for="contamination-slider" class="field-label">Contamination</label>
+              <span id="contamination-value" class="value-chip">0.05</span>
+            </div>
+            <input type="range" id="contamination-slider" min="0.01" max="0.50" step="0.01" value="0.05" />
+            <div class="slider-bounds"><span>0.01</span><span>Expected outlier fraction</span><span>0.50</span></div>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label-row">
+              <label for="estimators-slider" class="field-label">Number of Estimators (Trees)</label>
+              <span id="estimators-value" class="value-chip">100</span>
+            </div>
+            <input type="range" id="estimators-slider" min="50" max="500" step="10" value="100" />
+            <div class="slider-bounds"><span>50</span><span>Ensemble size</span><span>500</span></div>
+          </div>
+
+          <div class="action-buttons">
+            <button type="button" id="run-detection-btn" class="btn btn-primary">Run Anomaly Detection</button>
+            <button type="button" id="reset-controls-btn" class="btn btn-outline">Reset Controls</button>
+          </div>
+          <p class="help-text">
+            Adjusting parameters or training features automatically re-runs detection (debounced).
+            Score convention: <strong>higher score = more anomalous</strong> (<code>0.0</code> decision boundary).
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 3: Summary Cards & Visualizations -->
+    <section id="results-section" class="hidden">
+      <div class="summary-cards">
+        <div class="stat-card">
+          <span class="stat-label">Total Data Points</span>
+          <strong id="stat-total" class="stat-value">—</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Normal Observations (1)</span>
+          <strong id="stat-normal" class="stat-value text-blue">—</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Detected Anomalies (-1)</span>
+          <strong id="stat-anomalies" class="stat-value text-red">—</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Anomaly Percentage</span>
+          <strong id="stat-pct" class="stat-value">—</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Execution Time</span>
+          <strong id="stat-time" class="stat-value">—</strong>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card chart-card chart-wide">
+          <div id="scatter-plot" class="plot-container"></div>
+        </div>
+        <div class="card chart-card">
+          <div id="histogram-plot" class="plot-container"></div>
+        </div>
+        <div class="card chart-card">
+          <div id="donut-plot" class="plot-container"></div>
+        </div>
+      </div>
+
+      <!-- Results Table -->
+      <div class="card">
+        <div class="results-header">
+          <div>
+            <h2>3. Detection Results Table</h2>
+            <p id="results-table-note" class="help-text"></p>
+          </div>
+          <div class="results-actions">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="filter-anomalies-checkbox" />
+              <span>Show detected anomalies only</span>
+            </label>
+            <button type="button" id="download-csv-btn" class="btn btn-secondary">Download Results CSV</button>
+          </div>
+        </div>
+        <div class="table-scroll results-scroll">
+          <table id="results-table" class="data-table"></table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="container">
+      <span>Isolation Forest Interactive Anomaly Detection &bull; Flask + Scikit-learn + Plotly.js</span>
+    </div>
+  </footer>
+</body>
+</html>
